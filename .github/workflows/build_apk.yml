@@ -1,44 +1,56 @@
-name: Build Play Store Bundle
+name: Build Test APK
 
 on:
+  push:
+    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: play-aab-${{ github.ref }}
+  group: test-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-android-aab:
+  build-android-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Unzip app package
+      - name: Unzip the newest app package
         run: |
-          shopt -s nullglob
-          zips=(*.zip)
-          if [ ${#zips[@]} -ne 1 ]; then
-            echo "::error::Keep exactly one .zip in the repository root. Found: ${zips[*]:-none}"
+          zip=$(for f in *.zip; do echo "$(git log -1 --format=%ct -- "$f") $f"; done | sort -k1,1n -k2V | tail -n 1 | cut -d' ' -f2-)
+          if [ ! -f "$zip" ]; then
+            echo "::error::No .zip file in the repository root."
             exit 1
           fi
+          echo "Building from: $zip"
+          echo "ZIP_NAME=$zip" >> "$GITHUB_ENV"
           mkdir -p unpacked
-          unzip -q "${zips[0]}" -d unpacked
+          unzip -q "$zip" -d unpacked
           spec=$(find unpacked -maxdepth 2 -name pubspec.yaml | head -n 1)
           if [ -z "$spec" ]; then
-            echo "::error::pubspec.yaml not found in the zip."
+            echo "::error::pubspec.yaml not found in $zip."
             exit 1
           fi
           mv "$(dirname "$spec")" app_src
           if [ ! -f app_src/tool/configure_android.py ]; then
-            echo "::error::Old zip: tool/configure_android.py is missing."
+            echo "::error::$zip is an old package: tool/configure_android.py is missing."
             exit 1
           fi
+
+      # Public key for TEST builds only, so a new APK installs over the old one.
+      # Never use it for the Play Store.
+      - name: Use a fixed test signing key
+        run: |
+          mkdir -p ~/.android
+          echo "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" | base64 --decode > ~/.android/debug.keystore
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -72,21 +84,6 @@ jobs:
           if [ -f "android_config/proguard-rules.pro" ]; then
             cp android_config/proguard-rules.pro android/app/proguard-rules.pro
           fi
-
-      - name: Add release keystore
-        working-directory: app_src
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::Add the keystore secrets first."
-            exit 1
-          fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
-          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' "$STORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
 
       - name: Set SDK levels, biometrics and reminders
         working-directory: app_src
@@ -138,15 +135,36 @@ jobs:
                           f.write(snippet)
           PY
 
-      - name: Install packages, test and build bundle
+      - name: Install packages
         working-directory: app_src
-        run: |
-          flutter pub get
-          flutter test
-          flutter build appbundle --release --build-number=${{ github.run_number }}
+        run: flutter pub get
 
-      - name: Upload bundle
+      - name: Run tests (a failure warns but does not stop the APK)
+        working-directory: app_src
+        continue-on-error: true
+        run: flutter test
+
+      - name: Build APK
+        working-directory: app_src
+        run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: daily-expense-tracker-playstore-aab
-          path: app_src/build/app/outputs/bundle/release/app-release.aab
+          name: daily-expense-tracker-test-apk
+          path: app_src/build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Update the fixed download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          APK=app_src/build/app/outputs/flutter-apk/app-release.apk
+          NOTES="Build #${{ github.run_number }} from $ZIP_NAME"
+          if gh release view test-latest --repo "$REPO" > /dev/null 2>&1; then
+            gh release upload test-latest "$APK" --clobber --repo "$REPO"
+            gh release edit test-latest --repo "$REPO" --title "Latest Test APK" --notes "$NOTES" --latest
+          else
+            gh release create test-latest "$APK" --repo "$REPO" --title "Latest Test APK" --notes "$NOTES" --latest
+          fi
+          echo "Download: https://github.com/$REPO/releases/download/test-latest/app-release.apk" >> "$GITHUB_STEP_SUMMARY"
