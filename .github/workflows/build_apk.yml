@@ -1,19 +1,17 @@
-name: Build Test APK
+name: Build Play Store Bundle
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: test-apk-${{ github.ref }}
+  group: play-aab-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-android-apk:
+  build-android-aab:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -75,6 +73,21 @@ jobs:
             cp android_config/proguard-rules.pro android/app/proguard-rules.pro
           fi
 
+      - name: Add release keystore
+        working-directory: app_src
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Add the keystore secrets first."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' "$STORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
+
       - name: Set SDK levels, biometrics and reminders
         working-directory: app_src
         run: python3 tool/configure_android.py
@@ -125,26 +138,15 @@ jobs:
                           f.write(snippet)
           PY
 
-      - name: Install packages, test and build APK
+      - name: Install packages, test and build bundle
         working-directory: app_src
         run: |
           flutter pub get
           flutter test
-          flutter build apk --release
+          flutter build appbundle --release --build-number=${{ github.run_number }}
 
-      - name: Upload APK Artifact
+      - name: Upload bundle
         uses: actions/upload-artifact@v4
         with:
-          name: daily-expense-tracker-test-apk
-          path: app_src/build/app/outputs/flutter-apk/app-release.apk
-
-      - name: Publish direct APK download link to Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="test-apk-${{ github.run_number }}-${{ github.run_attempt }}"
-          gh release create "$TAG" app_src/build/app/outputs/flutter-apk/app-release.apk \
-            --repo "${{ github.repository }}" \
-            --title "Test APK Build #${{ github.run_number }}" \
-            --notes "Tap app-release.apk below to download and install directly on Android." \
-            --latest
+          name: daily-expense-tracker-playstore-aab
+          path: app_src/build/app/outputs/bundle/release/app-release.aab
