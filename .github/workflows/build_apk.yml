@@ -8,30 +8,38 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Auto-unzip app package
+      - name: Unzip app package
         run: |
-          ZIP_FILE=$(ls *.zip | head -n 1)
-          if [ -z "$ZIP_FILE" ]; then
-            echo "Error: No .zip file found in the repository root!"
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -ne 1 ]; then
+            echo "::error::Keep exactly one .zip in the repository root. Found: ${zips[*]:-none}"
             exit 1
           fi
-          echo "Unzipping $ZIP_FILE..."
-          mkdir -p app_src
-          unzip -o "$ZIP_FILE" -d app_src
-
-          if [ ! -f "app_src/pubspec.yaml" ]; then
-            SUBDIR=$(find app_src -maxdepth 2 -name "pubspec.yaml" -exec dirname {} \; | head -n 1)
-            if [ -n "$SUBDIR" ]; then
-              cp -r "$SUBDIR"/* app_src/
-            fi
+          mkdir -p unpacked
+          unzip -q "${zips[0]}" -d unpacked
+          spec=$(find unpacked -maxdepth 2 -name pubspec.yaml | head -n 1)
+          if [ -z "$spec" ]; then
+            echo "::error::pubspec.yaml not found in the zip."
+            exit 1
+          fi
+          mv "$(dirname "$spec")" app_src
+          if [ ! -f app_src/tool/configure_android.py ]; then
+            echo "::error::Old zip: tool/configure_android.py is missing."
+            exit 1
           fi
 
       - name: Set up Java 17
@@ -46,7 +54,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android project & apply icon + AdMob Test ID
+      - name: Generate Android project, icon and AdMob test ID
         working-directory: app_src
         run: |
           if [ ! -d "android" ]; then
@@ -66,6 +74,10 @@ jobs:
           if [ -f "android_config/proguard-rules.pro" ]; then
             cp android_config/proguard-rules.pro android/app/proguard-rules.pro
           fi
+
+      - name: Set SDK levels, biometrics and reminders
+        working-directory: app_src
+        run: python3 tool/configure_android.py
 
       - name: Disable crashing Android Lint check for release build
         working-directory: app_src
@@ -113,10 +125,11 @@ jobs:
                           f.write(snippet)
           PY
 
-      - name: Install packages & Build Test APK
+      - name: Install packages, test and build APK
         working-directory: app_src
         run: |
           flutter pub get
+          flutter test
           flutter build apk --release
 
       - name: Upload APK Artifact
