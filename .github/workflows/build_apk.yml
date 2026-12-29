@@ -1,9 +1,12 @@
-name: Build Test APK from ZIP
+name: Build Test APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-android-apk:
@@ -24,7 +27,6 @@ jobs:
           mkdir -p app_src
           unzip -o "$ZIP_FILE" -d app_src
 
-          # Handle nested folder if the zip was re-packed inside a subfolder
           if [ ! -f "app_src/pubspec.yaml" ]; then
             SUBDIR=$(find app_src -maxdepth 2 -name "pubspec.yaml" -exec dirname {} \; | head -n 1)
             if [ -n "$SUBDIR" ]; then
@@ -92,7 +94,6 @@ jobs:
                           new_content = content + "\nandroid {" + block + "}\n"
                       with open(path, "w", encoding="utf-8") as f:
                           f.write(new_content)
-                      print(f"Updated lint config in {path}")
 
           for path, snippet in [
               (
@@ -110,7 +111,6 @@ jobs:
                   if "lintVital" not in content and "lintvital" not in content:
                       with open(path, "a", encoding="utf-8") as f:
                           f.write(snippet)
-                      print(f"Added lintVital skip rule to {path}")
           PY
 
       - name: Install packages & Build Test APK
@@ -119,8 +119,19 @@ jobs:
           flutter pub get
           flutter build apk --release
 
-      - name: Upload APK for download
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: daily-expense-tracker-test-apk
           path: app_src/build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Publish direct APK download link to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="test-apk-${{ github.run_number }}-${{ github.run_attempt }}"
+          gh release create "$TAG" app_src/build/app/outputs/flutter-apk/app-release.apk \
+            --repo "${{ github.repository }}" \
+            --title "Test APK Build #${{ github.run_number }}" \
+            --notes "Tap app-release.apk below to download and install directly on Android." \
+            --latest
